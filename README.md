@@ -85,6 +85,17 @@ For emailed receipts, any of these works:
   tidying on as well, a name your journal already has is spelt as your
   journal spells it. Files your journal `include`s aren't opened on
   their own: choose them too.
+- **Your own receipt words** (off by default): for receipts worded in
+  a way the app doesn't know. Three lists, each the built-in words
+  plus yours: words that mark the **total** ("att betala"), words that
+  mean a line **isn't the total** ("moms"), and lines that **aren't
+  the payee** ("kvitto"). Built-in words that don't suit your receipts
+  can be switched off, and "Reset" goes back to the built-in ones.
+  Words are found whole and in any capitals. With this on, tapping a
+  total the app didn't find (say by "ATT BETALA") offers to remember
+  its label. The section shows what the words find on the receipt open
+  now; a change applies from the next receipt opened. Off, only the
+  built-in words are used, and yours are kept for turning it back on.
 
 ## Choosing the OCR engine
 
