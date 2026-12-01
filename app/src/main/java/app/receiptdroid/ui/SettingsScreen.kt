@@ -2,25 +2,37 @@ package app.receiptdroid.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,15 +41,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import app.receiptdroid.core.KeywordKind
+import app.receiptdroid.core.Keywords
 import app.receiptdroid.ocr.OcrLanguage
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.foundation.layout.size
 
 /** Tidying payee names, suggesting from your journal, and setting up Ledgedroid. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +72,7 @@ fun SettingsScreen(
     onRemoveLanguage: (String) -> Unit = {},
     onUseLanguage: (String, Boolean) -> Unit = { _, _ -> },
     snackbar: SnackbarHostState? = null,
+    keywords: KeywordsState? = null,
 ) {
     val rc = LocalReceiptColors.current
     var confirmForget by remember { mutableStateOf(false) }
@@ -130,6 +143,11 @@ fun SettingsScreen(
                 )
             }
             HorizontalDivider()
+
+            keywords?.let {
+                KeywordsSection(it)
+                HorizontalDivider()
+            }
 
             if (languages != null) {
                 OcrLanguagesSection(languages, addingLanguage, onAddLanguage, onRemoveLanguage, onUseLanguage)
@@ -241,3 +259,105 @@ private fun OcrLanguagesSection(
 }
 
 private fun megabytes(bytes: Long): String = if (bytes < 1_000_000) "${(bytes / 1000).coerceAtLeast(1)} kB" else "%.1f MB".format(bytes / 1_000_000.0)
+
+/** Your own receipt words, and what to do with them, for [KeywordsSection]. */
+class KeywordsState(
+    val on: Boolean,
+    val keywords: Keywords,
+    /** What they find on the receipt open now, if one is. */
+    val preview: String?,
+    val onSwitch: (Boolean) -> Unit,
+    val onAdd: (KeywordKind, String) -> Boolean,
+    val onRemove: (KeywordKind, String) -> Unit,
+    val onReset: () -> Unit,
+)
+
+/** Switching your own receipt words on and off, and for each kind, yours and the built-in ones. */
+@Composable
+private fun KeywordsSection(state: KeywordsState) {
+    val rc = LocalReceiptColors.current
+    var confirmReset by remember { mutableStateOf(false) }
+    Toggle(
+        title = "Your own receipt words",
+        text = "For receipts worded in a way the app doesn't know: words that mark the total, words that mean a line isn't " +
+            "the total, and lines that aren't the payee. With this on, tapping a total the app didn't find offers to " +
+            "remember its label. Off, only the built-in words are used; yours are kept for turning it back on.",
+        on = state.on,
+        onChange = state.onSwitch,
+    )
+    if (!state.on) return
+    state.preview?.let { Code(it) }
+    Text(
+        "Changes apply from the next receipt opened.",
+        style = MaterialTheme.typography.bodySmall,
+        color = rc.mutedInk,
+    )
+    KeywordKind.entries.forEach { kind -> KeywordList(kind, state) }
+    TextButton(onClick = { confirmReset = true }, enabled = !state.keywords.isDefault) { Text("Reset to the built-in words") }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset to the built-in words?") },
+            text = { Text("Your own words are removed, and built-in ones you'd switched off are used again.") },
+            confirmButton = { TextButton(onClick = { confirmReset = false; state.onReset() }) { Text("Reset") } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Keep") } },
+        )
+    }
+}
+
+/** One kind of word: yours to remove, a box to add one, and the built-in ones to switch off and on. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeywordList(kind: KeywordKind, state: KeywordsState) {
+    val rc = LocalReceiptColors.current
+    var typed by rememberSaveable(kind) { mutableStateOf("") }
+    var showBuiltIn by rememberSaveable(kind) { mutableStateOf(false) }
+    val yours = state.keywords.added[kind].orEmpty().sorted()
+    val builtIn = Keywords.BUILT_IN.getValue(kind)
+    val ignored = state.keywords.ignored[kind].orEmpty()
+    val add = {
+        if (typed.isNotBlank() && state.onAdd(kind, typed)) typed = ""
+    }
+    Text(kind.title, style = MaterialTheme.typography.titleSmall)
+    Text(kind.about, style = MaterialTheme.typography.bodySmall, color = rc.mutedInk)
+    if (yours.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            yours.forEach { word ->
+                InputChip(
+                    selected = false,
+                    onClick = { state.onRemove(kind, word) },
+                    label = { Text(word) },
+                    trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Remove “$word”", modifier = Modifier.size(16.dp)) },
+                )
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = typed,
+            onValueChange = { typed = it.take(Keywords.MAX_LENGTH) },
+            label = { Text("Add a word or phrase") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { add() }),
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = add, enabled = typed.isNotBlank()) { Text("Add") }
+    }
+    TextButton(onClick = { showBuiltIn = !showBuiltIn }) {
+        Text((if (showBuiltIn) "Hide" else "Show") + " the built-in words (${builtIn.size - ignored.size} of ${builtIn.size} in use)")
+    }
+    if (showBuiltIn) {
+        Text("Tap one to switch it off, or on again.", style = MaterialTheme.typography.bodySmall, color = rc.mutedInk)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            builtIn.forEach { word ->
+                val inUse = word !in ignored
+                FilterChip(
+                    selected = inUse,
+                    onClick = { if (inUse) state.onRemove(kind, word) else state.onAdd(kind, word) },
+                    label = { Text(word) },
+                )
+            }
+        }
+    }
+}

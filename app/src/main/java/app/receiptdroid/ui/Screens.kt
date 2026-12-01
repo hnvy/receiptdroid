@@ -122,6 +122,8 @@ fun ReceiptsApp(vm: ReceiptViewModel) {
     val journal by vm.journal.collectAsStateWithLifecycle()
     val languages by vm.languages.collectAsStateWithLifecycle()
     val addingLanguage by vm.addingLanguage.collectAsStateWithLifecycle()
+    val keywordsOn by vm.keywordsOn.collectAsStateWithLifecycle()
+    val keywords by vm.keywords.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -203,12 +205,19 @@ fun ReceiptsApp(vm: ReceiptViewModel) {
         val m = message ?: return@LaunchedEffect
         val result = snackbar.showSnackbar(
             m.text,
-            actionLabel = if (m.resend != null) "Send again" else null,
-            withDismissAction = m.resend != null,
-            duration = if (m.resend != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            actionLabel = when {
+                m.resend != null -> "Send again"
+                m.learn != null -> "Remember"
+                else -> null
+            },
+            withDismissAction = m.resend != null || m.learn != null,
+            duration = if (m.resend != null || m.learn != null) SnackbarDuration.Long else SnackbarDuration.Short,
         )
         vm.messageShown(m)
-        if (result == SnackbarResult.ActionPerformed) m.resend?.let { if (!Ledgedroid.send(context, it)) Ledgedroid.share(context, it) }
+        if (result == SnackbarResult.ActionPerformed) {
+            m.resend?.let { if (!Ledgedroid.send(context, it)) Ledgedroid.share(context, it) }
+            m.learn?.let { (kind, word) -> vm.addKeyword(kind, word) }
+        }
     }
     BackHandler(enabled = !showSettings && stage !is Stage.Start) { vm.home() }
     BackHandler(enabled = showSettings) { showSettings = false }
@@ -238,6 +247,15 @@ fun ReceiptsApp(vm: ReceiptViewModel) {
             onRemoveLanguage = vm::removeLanguage,
             onUseLanguage = vm::useLanguage,
             snackbar = snackbar,
+            keywords = KeywordsState(
+                on = keywordsOn,
+                keywords = keywords,
+                preview = remember(keywordsOn, keywords, stage) { vm.keywordPreview() },
+                onSwitch = vm::setKeywordsOn,
+                onAdd = vm::addKeyword,
+                onRemove = vm::removeKeyword,
+                onReset = vm::resetKeywords,
+            ),
         )
     } else {
         Scaffold(

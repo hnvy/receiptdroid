@@ -15,6 +15,8 @@ import app.receiptdroid.ReadReceipt
 import app.receiptdroid.ReceiptQueue
 import app.receiptdroid.core.Amounts
 import app.receiptdroid.core.JournalNames
+import app.receiptdroid.core.KeywordKind
+import app.receiptdroid.core.Keywords
 import app.receiptdroid.core.OcrLine
 import app.receiptdroid.core.Part
 import app.receiptdroid.core.Payees
@@ -65,8 +67,11 @@ data class Form(
     val payeeRead: String? = null,
 )
 
-/** Something to tell the person once; with [resend], the text of an entry that can be sent again. */
-data class Message(val text: String, val resend: String? = null)
+/**
+ * Something to tell the person once; with [resend], the text of an entry that can be sent again; with
+ * [learn], a word the receipt reading could remember, of the kind given.
+ */
+data class Message(val text: String, val resend: String? = null, val learn: Pair<KeywordKind, String>? = null)
 
 /** Suggesting from your journal: whether it's on, which files, and what was read from them. */
 data class JournalState(
@@ -110,6 +115,17 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
     val tidy: StateFlow<Boolean> = _tidy.asStateFlow()
     private val _learned = MutableStateFlow(Payees.decode(prefs.getString(KEY_LEARNED, "").orEmpty()))
     val learned: StateFlow<Map<String, String>> = _learned.asStateFlow()
+
+    /**
+     * Whether your own receipt words are used, and what they are (kept while off, for turning back on).
+     * They're used for each receipt's first guess when it's opened: a change applies from the next one.
+     */
+    private val _keywordsOn = MutableStateFlow(prefs.getBoolean(KEY_KEYWORDS_ON, false))
+    val keywordsOn: StateFlow<Boolean> = _keywordsOn.asStateFlow()
+    private val _keywords = MutableStateFlow(Keywords.decode(prefs.getString(KEY_KEYWORDS, "").orEmpty()))
+    val keywords: StateFlow<Keywords> = _keywords.asStateFlow()
+    /** Labels offered to remember already: each is offered once while the app's open. */
+    private val offered = HashSet<String>()
 
     private val _journal = MutableStateFlow(JournalState(on = prefs.getBoolean(KEY_JOURNAL, false)))
     val journal: StateFlow<JournalState> = _journal.asStateFlow()
@@ -214,7 +230,7 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
                 val read = pending?.await() ?: ReadReceipt.of(getApplication<Application>(), q)
                 val style = style()
                 val (slope, guess) = withContext(Dispatchers.Default) {
-                    Reading.slope(read.lines).let { slope -> slope to Reading.guess(read.lines, style, slope) }
+                    Reading.slope(read.lines).let { slope -> slope to Reading.guess(read.lines, style, slope, keywordsInUse()) }
                 }
                 val picks = guess.picks.toMutableMap()
                 // An email says who it's from ("Your receipt from Corner Cafe"): better than its first line.
@@ -291,6 +307,16 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
         }
         val next = Part.entries.firstOrNull { valueOf(form.entry, it).isBlank() } ?: f.target
         _form.value = form.copy(marks = f.marks + (f.target to line), target = next)
+        if (f.target == Part.AMOUNT) offerToRememberTotal(line, ready)
+    }
+
+    /** A total tapped that the reading didn't know: offer to remember its label, with your own words on. */
+    private fun offerToRememberTotal(line: Int, ready: Stage.Ready) {
+        if (!_keywordsOn.value) return
+        val label = Reading.unknownTotalLabel(line, ready.lines, _keywords.value, ready.slope) ?: return
+        val word = Keywords.normal(label) ?: return
+        if (!offered.add(word)) return
+        _message.value = Message("Find a total by “$label” next time?", learn = KeywordKind.TOTAL to label)
     }
 
     fun pickFor(part: Part) = _form.update { it.copy(target = part) }
@@ -373,6 +399,57 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
     fun forgetLearned() {
         _learned.value = emptyMap()
         prefs.edit().remove(KEY_LEARNED).apply()
+    }
+
+    // ------------------------------------------------------------------------------------- receipt words
+
+    /** The words the reading uses: yours with the built-in ones when that's on, else the built-in ones. */
+    private fun keywordsInUse(): Keywords = if (_keywordsOn.value) _keywords.value else Keywords.DEFAULT
+
+    fun setKeywordsOn(on: Boolean) {
+        _keywordsOn.value = on
+        prefs.edit().putBoolean(KEY_KEYWORDS_ON, on).apply()
+    }
+
+    /** Add [word] to [kind]: false if there's nothing in it to look for. */
+    fun addKeyword(kind: KeywordKind, word: String): Boolean {
+        val w = Keywords.normal(word)
+        if (w == null) {
+            _message.value = Message("Words to look for need a letter or digit, and at most ${Keywords.MAX_LENGTH} characters")
+            return false
+        }
+        changeKeywords(_keywords.value.with(kind, w))
+        // Total and not-total both: the line's ruled out, which may not be what was meant.
+        val other = when (kind) {
+            KeywordKind.TOTAL -> KeywordKind.NOT_TOTAL
+            KeywordKind.NOT_TOTAL -> KeywordKind.TOTAL
+            KeywordKind.NOT_PAYEE -> null
+        }
+        if (other != null && w in _keywords.value.words(other)) {
+            _message.value = Message("“$w” is also in “${other.title}”: a line with it is taken as not the total")
+        }
+        return true
+    }
+
+    fun removeKeyword(kind: KeywordKind, word: String) = changeKeywords(_keywords.value.without(kind, word))
+
+    fun resetKeywords() = changeKeywords(Keywords())
+
+    private fun changeKeywords(k: Keywords) {
+        _keywords.value = k
+        prefs.edit().putString(KEY_KEYWORDS, k.encode()).apply()
+    }
+
+    /**
+     * What the words in use find on the receipt open now, to see a change's effect: the total and the
+     * payee, and the lines they're on. Null with no receipt open.
+     */
+    fun keywordPreview(): String? {
+        val ready = _stage.value as? Stage.Ready ?: return null
+        val g = Reading.guess(ready.lines, style(), ready.slope, keywordsInUse())
+        fun on(part: Part): String? = g.picks[part]?.let { (line, picked) -> "${picked.value} (on “${ready.lines[line].text}”)" }
+        return "On the receipt open now, they find the total " + (on(Part.AMOUNT) ?: "nowhere") +
+            ", and the payee " + (g.picks[Part.PAYEE]?.second?.value?.let { "“$it”" } ?: "nowhere") + "."
     }
 
     // ------------------------------------------------------------------------------------- your journal
@@ -525,6 +602,8 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_SET_UP = "setUp"
         const val KEY_TIDY = "tidy"
         const val KEY_LEARNED = "learned"
+        const val KEY_KEYWORDS_ON = "keywordsOn"
+        const val KEY_KEYWORDS = "keywords"
         const val KEY_JOURNAL = "journal"
         const val KEY_JOURNAL_URIS = "journalUris"
         const val RECENT_ACCOUNTS = 8

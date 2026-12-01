@@ -25,26 +25,6 @@ data class ReadingStyle(val today: LocalDate, val monthFirst: Boolean = false, v
 
 /** Turning recognised lines into the parts of an entry: by tapping one ([pick]) or as a first guess ([guess]). */
 object Reading {
-    private fun words(vararg w: String) =
-        Regex("(?<!\\p{L})(?:" + w.joinToString("|") { Regex.escape(it) } + ")(?!\\p{L})")
-
-    private val TOTAL = words(
-        "total", "amount due", "balance due", "amount payable", "to pay", "summe", "gesamt", "gesamtbetrag", "betrag",
-        "zu zahlen", "totale", "importo", "importe", "montant", "à payer", "a payer", "totaal", "te betalen", "suma",
-        "razem", "do zapłaty", "celkem", "toplam", "jumlah", "amount charged", "amount paid", "you paid", "charged",
-    )
-    // Lines with an amount that isn't what was spent: part-sums, tax, what was handed over and given back.
-    private val NOT_TOTAL = words(
-        "subtotal", "sub total", "sub-total", "zwischensumme", "sous-total", "sous total", "subtotale", "subtotaal",
-        "tax", "vat", "gst", "hst", "pst", "mwst", "ust", "tva", "iva", "btw", "netto", "net", "excl",
-        "change", "rückgeld", "wechselgeld", "rendu", "resto", "wisselgeld", "cash", "bar", "tendered", "given", "gegeben",
-        "savings", "saved", "discount", "rabatt", "items", "points", "tip",
-    )
-    private val NOT_PAYEE = words(
-        "receipt", "invoice", "tax invoice", "welcome", "thank you", "customer copy", "merchant copy", "kassenbon", "rechnung",
-        "quittung", "ticket", "facture", "bon", "duplicate", "copy",
-    )
-
     /**
      * What tapping [lines]'s line [index] gives for [part]; null if there's nothing of the kind there.
      * [slope] is how the receipt's rows run (see [slope]); worked out from [lines] if not given.
@@ -136,7 +116,7 @@ object Reading {
      * its year; the amount is the largest on a line that says total (or amount due, Summe, à payer…) and
      * isn't a subtotal, tax or change, or failing that the largest amount with decimals anywhere else.
      */
-    fun guess(lines: List<OcrLine>, style: ReadingStyle, slope: Float = slope(lines)): Guess {
+    fun guess(lines: List<OcrLine>, style: ReadingStyle, slope: Float = slope(lines), keywords: Keywords = Keywords.DEFAULT): Guess {
         val picks = LinkedHashMap<Part, Pair<Int, Picked>>()
         val order = lines.indices.sortedBy { lines[it].top }
         fun dated(i: Int) = Dates.find(lines[i].text, style.today, style.monthFirst, needYear = true, locale = style.locale)
@@ -144,16 +124,15 @@ object Reading {
         order.firstOrNull { i ->
             val t = lines[i].text
             val letters = t.count { it.isLetter() }
-            letters >= 2 && letters * 2 >= t.count { !it.isWhitespace() } && !NOT_PAYEE.matches(t.trim().lowercase()) && dated(i) == null
+            letters >= 2 && letters * 2 >= t.count { !it.isWhitespace() } && !keywords.notPayee.matches(t.trim().lowercase()) && dated(i) == null
         }?.let { i -> pick(Part.PAYEE, i, lines, style, slope)?.let { picks[Part.PAYEE] = i to it } }
 
         order.firstNotNullOfOrNull { i -> dated(i)?.let { i to Picked(it.toString()) } }?.let { picks[Part.DATE] = it }
 
         // A line level with "change" or "tax" is theirs, even when it was recognised apart from the label.
-        val notTotal = lines.indices.filter { NOT_TOTAL.containsMatchIn(lines[it].text.lowercase()) }
-            .flatMap { row(it, lines, slope) }.toSet()
+        val notTotal = notTotalRows(lines, slope, keywords)
         val usable = order.filter { it !in notTotal }
-        val labelled = usable.filter { TOTAL.containsMatchIn(lines[it].text.lowercase()) }
+        val labelled = usable.filter { keywords.total.containsMatchIn(lines[it].text.lowercase()) }
             .mapNotNull { i -> amount(i, lines, slope)?.let { i to it } }
         val any = usable.mapNotNull { i -> if (best(lines[i].text)?.hasDecimals == true) amount(i, lines, slope)?.let { i to it } else null }
         // "Charged to card ending 1234" says total too: an amount with decimals is the one meant.
@@ -161,6 +140,48 @@ object Reading {
         priced.ifEmpty { any }.maxByOrNull { it.second.value.toBigDecimal() }?.let { picks[Part.AMOUNT] = it }
         return Guess(picks)
     }
+
+    /** The lines in a row with a line that's not the total ("change", "tax"), even recognised apart from the label. */
+    private fun notTotalRows(lines: List<OcrLine>, slope: Float, keywords: Keywords): Set<Int> =
+        lines.indices.filter { keywords.notTotal.containsMatchIn(lines[it].text.lowercase()) }.flatMap { row(it, lines, slope) }.toSet()
+
+    /**
+     * When line [index] was tapped for the amount: its label, if it looks like a total that [keywords]
+     * don't know ("ATT BETALA" by 123,50), to offer to remember. Null if its row has a known word (for the
+     * total or against it), it has no label, or the amount can't be the total (one elsewhere is larger).
+     */
+    fun unknownTotalLabel(index: Int, lines: List<OcrLine>, keywords: Keywords, slope: Float = slope(lines)): String? {
+        val picked = amount(index, lines, slope) ?: return null
+        val row = row(index, lines, slope)
+        if (row.any { i -> lines[i].text.lowercase().let { keywords.total.containsMatchIn(it) || keywords.notTotal.containsMatchIn(it) } }) return null
+        val value = picked.value.toBigDecimal()
+        val notTotal = notTotalRows(lines, slope, keywords)
+        val larger = lines.indices.any { i ->
+            i !in row && i !in notTotal && best(lines[i].text)?.takeIf { it.hasDecimals }?.let { it.value > value } == true
+        }
+        if (larger) return null
+        val label = row.joinToString(" ") { labelOf(lines[it].text) }.replace(Regex("\\s+"), " ").trim()
+        val words = label.split(' ').filter { it.isNotEmpty() }
+        if (label.count { it.isLetter() } < 2 || words.size > 4 || label.length > Keywords.MAX_LENGTH) return null
+        return label
+    }
+
+    /** A line's words without its amounts, currency and the marks around them: "ATT BETALA 123,50 kr" is "ATT BETALA". */
+    private fun labelOf(text: String): String {
+        var s = text
+        for (f in Amounts.findAll(text).asReversed()) s = s.removeRange(f.start, f.end)
+        return s.split(Regex("\\s+"))
+            .map { it.trim { c -> !c.isLetterOrDigit() } }
+            .filter { w -> w.any { it.isLetter() } && !currencyWord(w) }
+            .joinToString(" ")
+    }
+
+    // Written for money but not a currency the entry can name, being several countries' (kr: Sweden, Norway,
+    // Denmark): never part of a label.
+    private val MONEY_WORDS = setOf("kr", "kn", "lei", "lev", "din", "dh", "sr", "rs", "rp", "rm", "ft", "fr", "zł", "kč", "eur", "usd")
+
+    private fun currencyWord(w: String): Boolean =
+        w.lowercase() in MONEY_WORDS || (w.count { it.isLetter() } <= 3 && Amounts.currencyIn(w) != null)
 
     /** The line at ([x], [y]) on the photo, or the nearest within [slop] pixels of one; null if none is. */
     fun hit(lines: List<OcrLine>, x: Float, y: Float, slop: Float): Int? =
