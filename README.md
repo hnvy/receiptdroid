@@ -72,7 +72,7 @@ For emailed receipts, any of these works:
 - share or open its PDF attachment with Receiptdroid, or choose it
   with **Choose a PDF**.
 
-**Settings** (the gear icon) has two switches:
+**Settings** (the gear icon) has some switches:
 - **Tidy payee names** (on by default): "CORNER CAFE LTD" becomes
   "Corner Cafe"; branch numbers, "Store 3297", Ltd/GmbH/Inc and ALL
   CAPITALS are tidied. When you correct a name before sending, that
