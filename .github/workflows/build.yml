@@ -1,10 +1,10 @@
 name: Build
 
 on:
-  push:
-    branches: [main, master]
-    tags: ["v*", "[0-9]*"]
-  pull_request:
+#  push:
+#    branches: [main, master]
+#    tags: ["v*", "[0-9]*"]
+#  pull_request:
   workflow_dispatch:
     inputs:
       version:
@@ -255,16 +255,56 @@ jobs:
               options+=(--target "$GITHUB_SHA")
             fi
             [[ "$PRERELEASE" == true ]] && options+=(--prerelease)
-            notes="Three builds, the same app with a different OCR engine. Install one; they can replace each other.
-          - **mlkit**: Google's ML Kit.
-          - **tesseract**: Tesseract, open source throughout.
-          - **paddle**: PaddleOCR's PP-OCRv5 models with ONNX Runtime, open source throughout. For 64-bit ARM phones.
-
-          None of them can use the network: they have no permission to."
+            # The release's text: a table of the builds (each linked to its download, with its size), and
+            # their checksums. In a file, so that Markdown's | and ` need no escaping from the shell.
+            notes="$RUNNER_TEMP/notes.md"
+            downloads="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+            {
+              echo "Three builds of the same app, each with a different OCR engine. Install one; they can replace each other."
+              echo
+              echo "| Download | OCR engine | Engine open source | Runs on | Size |"
+              echo "|---|---|---|---|---|"
+              for apk in "${apks[@]}"; do
+                file=$(basename "$apk")
+                case "$file" in
+                  *-mlkit.apk) engine="Google's ML Kit"; open="No"; runs="Android 8 and later" ;;
+                  *-tesseract.apk) engine="Tesseract"; open="Yes"; runs="Android 8 and later" ;;
+                  *-paddle.apk) engine="PaddleOCR (PP-OCRv5, with ONNX Runtime)"; open="Yes"; runs="Android 8 and later, 64-bit ARM" ;;
+                  *) engine="?"; open="?"; runs="?" ;;
+                esac
+                size=$(stat -c %s "$apk" | awk '{ printf "%.1f MB", $1 / 1000000 }')
+                echo "| [$file]($downloads/$file) | $engine | $open | $runs | $size |"
+              done
+              echo
+              echo "None of them can use the network: they have no permission to."
+              echo
+              echo "### How the engines compare"
+              echo
+              # As written: a quoted here-document, so its backticks and apostrophes reach the page untouched.
+              cat << 'TABLE'
+          |                     | ML Kit                         | Tesseract                                  | PaddleOCR                                  |
+          |---------------------|--------------------------------|--------------------------------------------|--------------------------------------------|
+          | Source              | closed (Google)                | open (Apache 2.0)                          | open: models Apache 2.0, runtime MIT       |
+          | Accuracy on photos  | better, especially poor photos | good once text is large enough             | very good (I found it better than ML Kit!) |
+          | Speed               | quick                          | few seconds on a phone                     | faster than Tesseract                      |
+          | Languages           | Latin script                   | English; add any `.traineddata` file       | Latin script, accents included             |
+          | Phones              | all                            | all                                        | 64-bit ARM (nearly all of the last years)  |
+          | Network             | none (its logging is cut off)  | none                                       | none                                       |
+          | Library from        | Google's Maven                 | JitPack (`cz.adaptech.tesseract4android`)  | Maven Central (`onnxruntime-android`)      |
+          TABLE
+              echo
+              echo "<details><summary>SHA-256 checksums</summary>"
+              echo
+              echo '```'
+              (cd dist && sha256sum "${apks[@]##*/}")
+              echo '```'
+              echo
+              echo "</details>"
+            } > "$notes"
             gh release create "$TAG" "${apks[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "Receiptdroid $NAME" \
-              --notes "$notes" \
+              --notes-file "$notes" \
               --generate-notes \
               "${options[@]}"
           fi
