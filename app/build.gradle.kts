@@ -13,6 +13,8 @@ val releaseKeystore: String? = System.getenv("LEDGEDROID_KEYSTORE")?.takeIf { it
 
 // The OCR engine, as gradle.properties says (receipts.ocr): its code is in src/ocr-<engine>, and this is its
 // library. Only the one chosen is built into the app.
+// ONNX Runtime, for the PaddleOCR engine: on the phone, and on the computer for that engine's tests.
+val onnxRuntime = "1.31.1"
 val ocrLibraries = mapOf(
     // The Latin-script model inside the app: nothing downloaded, no Google Play services. Other scripts are
     // separate artifacts (text-recognition-chinese, -japanese…); not the play-services-mlkit ones, which
@@ -20,6 +22,8 @@ val ocrLibraries = mapOf(
     "mlkit" to "com.google.mlkit:text-recognition:16.0.1",
     // Tesseract for Android, from JitPack (see settings.gradle.kts). Its language data is in src/ocr-tesseract/assets.
     "tesseract" to "cz.adaptech.tesseract4android:tesseract4android:4.9.0",
+    // PaddleOCR's PP-OCRv5 models, run by ONNX Runtime. The models are in src/ocr-paddle/assets/paddle.
+    "paddle" to "com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntime",
 )
 val ocrEngine: String = providers.gradleProperty("receipts.ocr").orNull?.trim()?.lowercase() ?: "mlkit"
 if (ocrEngine !in ocrLibraries) {
@@ -53,6 +57,13 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
+            // ONNX Runtime's native library is some 33 MB for each kind of processor: the PaddleOCR build is
+            // for 64-bit ARM, which phones have had for years.
+            if (ocrEngine == "paddle") ndk { abiFilters += "arm64-v8a" }
+        }
+        debug {
+            // And for the emulator on a computer, too.
+            if (ocrEngine == "paddle") ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
     compileOptions {
@@ -72,12 +83,14 @@ android {
         }
         // The engine's own tests, if it has any.
         getByName("test") {
-            java.srcDir("src/ocr-$ocrEngine/test")
+            java.srcDir("src/ocr-$ocrEngine/test/java")
+            resources.srcDir("src/ocr-$ocrEngine/test/resources")
         }
     }
     androidResources {
-        // Tesseract's language data, kept as it is in the APK: it's compressed already, and copied out whole.
-        noCompress += "traineddata"
+        // Tesseract's language data and PaddleOCR's models, kept as they are in the APK: they barely compress,
+        // and are read whole.
+        noCompress += listOf("traineddata", "onnx")
     }
 }
 
@@ -102,6 +115,8 @@ dependencies {
     implementation(ocrLibraries.getValue(ocrEngine))
 
     testImplementation("junit:junit:4.13.2")
+    // The PaddleOCR engine's tests read real receipts with the real models: ONNX Runtime for the computer.
+    if (ocrEngine == "paddle") testImplementation("com.microsoft.onnxruntime:onnxruntime:$onnxRuntime")
 }
 
 // ---------------------------------------------------------------------------------------- no network

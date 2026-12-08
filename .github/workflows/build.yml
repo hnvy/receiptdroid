@@ -1,10 +1,10 @@
 name: Build
 
 on:
-#  push:
-#    branches: [main, master]
-#    tags: ["v*", "[0-9]*"]
-#  pull_request:
+  push:
+    branches: [main, master]
+    tags: ["v*", "[0-9]*"]
+  pull_request:
   workflow_dispatch:
     inputs:
       version:
@@ -119,7 +119,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ocr: [mlkit, tesseract]
+        ocr: [mlkit, tesseract, paddle]
     env:
       OCR: ${{ matrix.ocr }}
       LEDGEDROID_VERSION_NAME: ${{ needs.version.outputs.name }}
@@ -234,7 +234,7 @@ jobs:
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           # The release APKs only: the debug ones are in the run's artifacts.
-          apks=("dist/receiptdroid-$NAME-mlkit.apk" "dist/receiptdroid-$NAME-tesseract.apk")
+          apks=("dist/receiptdroid-$NAME-mlkit.apk" "dist/receiptdroid-$NAME-tesseract.apk" "dist/receiptdroid-$NAME-paddle.apk")
           for apk in "${apks[@]}"; do
             if [[ ! -f "$apk" ]]; then
               built=(dist/*)
@@ -255,9 +255,12 @@ jobs:
               options+=(--target "$GITHUB_SHA")
             fi
             [[ "$PRERELEASE" == true ]] && options+=(--prerelease)
-            notes="Two builds, the same app with a different OCR engine: **mlkit** (Google's ML Kit, the more accurate on photos) or **tesseract** (open source throughout). Install one; they can replace each other.
+            notes="Three builds, the same app with a different OCR engine. Install one; they can replace each other.
+          - **mlkit**: Google's ML Kit.
+          - **tesseract**: Tesseract, open source throughout.
+          - **paddle**: PaddleOCR's PP-OCRv5 models with ONNX Runtime, open source throughout. For 64-bit ARM phones.
 
-          Neither can use the network: they have no permission to."
+          None of them can use the network: they have no permission to."
             gh release create "$TAG" "${apks[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "Receiptdroid $NAME" \

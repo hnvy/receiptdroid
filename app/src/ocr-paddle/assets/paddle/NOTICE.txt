@@ -1,0 +1,15 @@
+PaddleOCR models in Receiptdroid
+
+det.onnx    PP-OCRv5_mobile_det, text detection
+rec.onnx    latin_PP-OCRv5_mobile_rec, text recognition for languages written in Latin letters
+dict.txt    the characters latin_PP-OCRv5_mobile_rec reads, from its inference.yml
+
+Copyright (c) PaddlePaddle Authors. Licensed under the Apache License, Version 2.0 (LICENSE.txt).
+From https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det at revision
+0d63e78e2b680928f6b1747d76a08db6e645efb7, and https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec
+at revision ab2cd5cc5fa6309be2e5acdfe66eca2c2c127d57.
+
+Changed from PaddlePaddle's: converted from Paddle's format to ONNX with paddle2onnx 2.1.0, and optimised
+with ONNX Runtime 1.31.0 (its basic level: calculations on constants done ahead), which leaves their
+outputs as the converted models' were.
+scripts/paddle-models.sh makes these files from PaddlePaddle's, and checks them against SHA256SUMS.

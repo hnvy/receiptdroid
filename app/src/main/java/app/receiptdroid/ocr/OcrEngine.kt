@@ -6,13 +6,14 @@ import android.net.Uri
 import app.receiptdroid.core.OcrLine
 
 /**
- * What reads the text on a receipt's photo. There are two, and a build has exactly one of them:
+ * What reads the text on a receipt's photo. There are three, and a build has exactly one of them:
  *
  *  - ML Kit, in `src/ocr-mlkit`: Google's recogniser, the more accurate on photos.
  *  - Tesseract, in `src/ocr-tesseract`: open source throughout.
+ *  - PaddleOCR, in `src/ocr-paddle`: its PP-OCRv5 models with ONNX Runtime, open source throughout.
  *
  * Which one is set by `receipts.ocr` in `gradle.properties`, the one place to change. The build then
- * compiles that engine's folder and adds its library, and leaves the other out of the app entirely. Each
+ * compiles that engine's folder and adds its library, and leaves the others out of the app entirely. Each
  * folder has an `Engine.kt` with [createOcrEngine]; nothing outside these files knows which it is.
  *
  * Either works on the phone, with no connection: the app has no permission to use the network.
