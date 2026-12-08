@@ -99,14 +99,15 @@ For emailed receipts, any of these works:
 
 ## Choosing the OCR engine
 
-|                     | ML Kit                              | Tesseract                                  |
-|---------------------|-------------------------------------|--------------------------------------------|
-| Source              | closed (Google)                     | open (Apache 2.0)                          |
-| Accuracy on photos  | better, especially poor photos      | good once text is large enough (see below) |
-| Speed               | quick                               | a few seconds on a phone                   |
-| Languages           | Latin script                        | English; add any `.traineddata` file       |
-| Network             | none (its logging is cut off)       | none                                       |
-| Library from        | Google's Maven                      | JitPack (`cz.adaptech.tesseract4android`)  |
+|                     | ML Kit                         | Tesseract                                  | PaddleOCR                                  |
+|---------------------|--------------------------------|--------------------------------------------|--------------------------------------------|
+| Source              | closed (Google)                | open (Apache 2.0)                          | open: models Apache 2.0, runtime MIT       |
+| Accuracy on photos  | better, especially poor photos | good once text is large enough             | very good                                  |
+| Speed               | quick                          | few seconds on a phone                     | fast                                       |
+| Languages           | Latin script                   | English; add any `.traineddata` file       | Latin script, accents included             |
+| Phones              | all                            | all                                        | 64-bit ARM (nearly all of the last years)  |
+| Network             | none (its logging is cut off)  | none                                       | none                                       |
+| Library from        | Google's Maven                 | JitPack (`cz.adaptech.tesseract4android`)  | Maven Central (`onnxruntime-android`)      |
 
 ## Offline and private
 
