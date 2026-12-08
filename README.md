@@ -102,8 +102,8 @@ For emailed receipts, any of these works:
 |                     | ML Kit                         | Tesseract                                  | PaddleOCR                                  |
 |---------------------|--------------------------------|--------------------------------------------|--------------------------------------------|
 | Source              | closed (Google)                | open (Apache 2.0)                          | open: models Apache 2.0, runtime MIT       |
-| Accuracy on photos  | better, especially poor photos | good once text is large enough             | very good                                  |
-| Speed               | quick                          | few seconds on a phone                     | fast                                       |
+| Accuracy on photos  | better, especially poor photos | good once text is large enough             | very good (I found it better than ML Kit!) |
+| Speed               | quick                          | few seconds on a phone                     | faster than Tesseract                      |
 | Languages           | Latin script                   | English; add any `.traineddata` file       | Latin script, accents included             |
 | Phones              | all                            | all                                        | 64-bit ARM (nearly all of the last years)  |
 | Network             | none (its logging is cut off)  | none                                       | none                                       |
